@@ -1249,7 +1249,6 @@ function renderPList(){
     d.onclick=e=>{ if(e.target.tagName==='BUTTON') return; openStudy(i); if(innerWidth<761) showPList(false); };
     d.querySelector('button').onclick=()=>removeStudy(i);
     box.appendChild(d); });
-  if(PENDING.length){ const d=document.createElement('div'); d.className='note'; d.style.cssText='padding:8px;display:flex;gap:6px;align-items:center;flex-wrap:wrap'; d.innerHTML='<span>'+PENDING.length+' sesi tersimpan belum dimuat</span><button id="plLoadP">Muat</button><button id="plClrP">Hapus</button>'; box.appendChild(d); d.querySelector('#plLoadP').onclick=loadPending; d.querySelector('#plClrP').onclick=clearPending; }
   if(typeof updAskHandle==='function') updAskHandle();
   $('#bPat').textContent='☰ Pasien'+(st.studies.length?' ('+st.studies.length+')':'');
 }
@@ -1858,7 +1857,7 @@ async function restoreSession(){
     $('#open').classList.add('hide'); lastPortrait=portrait(); pr.textContent='';
     let i=state&&state.active? st.studies.findIndex(s=>s.key===state.active) : 0; if(i<0) i=0;
     st.si=-1; openStudy(i); syncUI();
-    renderPList(); toast('Pasien terakhir dipulihkan'+(PENDING.length?' ('+PENDING.length+' sesi lain tersimpan, buka ☰ Pasien › Muat)':''),4000);
+    renderPList(); toast('Pasien terakhir dipulihkan'+'',4000);
   }catch(e){ console.warn(e); pr.textContent=''; toast('Sesi sebelumnya gagal dipulihkan'+(e&&e.name?' ('+e.name+')':'')+'. Silakan buka file lagi.',5000); }
   finally{ _restoring=false; }
 }
