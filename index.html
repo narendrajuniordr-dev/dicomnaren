@@ -116,6 +116,13 @@ button:disabled{opacity:.35;cursor:default}
 #toast.show{opacity:1}
 
 #noteTxt{flex:1;min-height:300px;font:13px/1.5 ui-monospace,Menlo,monospace}
+#mont{position:fixed;inset:0;z-index:60;background:#0b0e12;display:flex;flex-direction:column}
+#mont.hide{display:none}
+#mont .mb{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px;border-bottom:1px solid #2c343e;background:#12171d}
+#mont .mb button,#mont .mb select{min-height:34px}
+#mont .mb button.on{background:#2b6cff;color:#fff}
+#mont .mc{flex:1;overflow:auto;-webkit-overflow-scrolling:touch}
+#mont canvas{display:block;width:100%;height:auto;cursor:pointer}
 .vh{position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none;overflow:hidden}
 </style>
 </head>
@@ -151,6 +158,7 @@ button:disabled{opacity:.35;cursor:default}
       <button id="bClear" title="Hapus semua ukuran">Hapus ukur</button>
       <button id="bReset" title="Reset zoom/geser/putaran MPR (R)">Reset</button>
       <button id="bSave" title="Simpan/bagikan gambar tampilan aktif tanpa identitas [Shift+S]">Simpan</button>
+      <button id="bMont" title="Montase seluruh seri dalam satu layar [V]" aria-label="Montase seluruh seri">Montase</button>
       <button id="bNote" title="Catatan pasien [N]">Catatan</button>
       <button id="bAsk" class="hide" title="Kirim slice yang ditandai ke Claude untuk usulan temuan & draf bacaan [Spasi]">Tanya Claude</button>
       <button id="bFull" title="Layar penuh [F]">⛶</button>
@@ -234,6 +242,16 @@ button:disabled{opacity:.35;cursor:default}
     <div class="warn">Catatan tersimpan otomatis per pasien di perangkat ini saja, dan ikut terhapus saat pasien dihapus (×) atau otomatis setelah 7 hari.</div>
   </div>
 </div>
+<div id="mont" class="hide" role="dialog" aria-label="Montase seluruh seri"><div class="mb">
+<select id="mSer" aria-label="Seri"></select>
+<select id="mWin" aria-label="Window"></select>
+<select id="mN" aria-label="Jumlah irisan"><option>12</option><option selected>20</option><option>30</option><option>42</option></select>
+<label style="font-size:12px">Irisan <input id="mFrom" type="number" min="1" style="width:58px" aria-label="Dari irisan"> – <input id="mTo" type="number" min="1" style="width:58px" aria-label="Sampai irisan"></label>
+<select id="mCrop" aria-label="Area"><option value="">Area: utuh</option><option value="l">Kiri layar (kanan pasien)</option><option value="r">Kanan layar (kiri pasien)</option><option value="t">Atas</option><option value="b">Bawah</option><option value="c">Tengah</option><option value="d">Area digambar…</option></select>
+<button id="mMark" aria-label="Tandai montase untuk Claude">Tandai untuk Claude</button>
+<button id="mClose" aria-label="Tutup montase">Tutup ✕</button>
+<span id="mInfo" style="font-size:12px;opacity:.8"></span></div>
+<div class="mc"><canvas id="mCv" aria-label="Montase irisan; ketuk irisan untuk membuka"></canvas></div></div>
 <div id="edgeTabs" class="hide"><button id="edgeAsk" title="Buka Tanya Claude [Spasi]"><b>‹</b><span>Claude</span></button><button id="edgeNote" title="Buka Catatan [N]"><b>‹</b><span>Catatan</span></button></div>
 <div id="askHandle" class="hide"><i></i><span>Claude ▲</span></div>
 <div id="toast"></div>
@@ -2023,6 +2041,144 @@ document.addEventListener('fullscreenchange',()=>{ $('#bFull').classList.toggle(
 addEventListener('keydown',e=>{ if((e.key==='f'||e.key==='F')&&!e.metaKey&&!e.ctrlKey&&!/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) toggleFS(); });
 
 try{ for(const id of ['plist','ask','note']) localStorage.removeItem('dv_pos_'+id); }catch(e){}
+
+/* ---------- montase seluruh seri ---------- */
+const MT={S:null,picks:[],cols:1,tw:0,th:0,m:null,wl:null,mark:0};
+const CROPS={l:[0,0,.5,1],r:[.5,0,1,1],t:[0,0,1,.5],b:[0,.5,1,1],c:[.25,.25,.75,.75]};
+function mtBuild(S,n,wlKey,opt={}){
+  const m=viewMap(S,nativeView(S)); if(!m) return null;
+  const N=S.dim[m.aN], NU=S.dim[m.aU], NV=S.dim[m.aV];
+  const toPos=d=>m.fN?N-d:d-1;
+  let a=Math.max(1,Math.min(N,opt.dari||1)), b=Math.max(1,Math.min(N,opt.sampai||N)); if(a>b) [a,b]=[b,a];
+  const span=b-a+1; n=Math.min(n,span);
+  const picks=[]; for(let i=0;i<n;i++){ const d=n===1?Math.round((a+b)/2):Math.round(a+i*(span-1)/(n-1)); picks.push(toPos(d)); }
+  const cr=Array.isArray(opt.area)?opt.area:(CROPS[opt.area]||[0,0,1,1]);
+  const cx=Math.round(cr[0]*NU), cy=Math.round(cr[1]*NV), nu=Math.max(8,Math.round((cr[2]-cr[0])*NU)), nv=Math.max(8,Math.round((cr[3]-cr[1])*NV));
+  let wl=S.wl; if(wlKey&&wlKey!=='cur'){ const sv=S.wl, sn=S.wlName; setWinS(S,wlKey); wl={...S.wl}; S.wl=sv; S.wlName=sn; }
+  const cols=n<=2?n:n<=6?3:n<=12?4:n<=20?5:6, rows=Math.ceil(n/cols), tw=Math.round(1560/cols), th=Math.round(tw*nv/nu);
+  const cv=$('#mCv'); cv.width=cols*tw; cv.height=rows*th; const c=cv.getContext('2d'); c.fillStyle='#000'; c.fillRect(0,0,cv.width,cv.height);
+  const tmp=document.createElement('canvas'); tmp.width=NU; tmp.height=NV; const tc=tmp.getContext('2d'), id=tc.createImageData(NU,NV), d32=new Uint32Array(id.data.buffer);
+  const lo=wl.wc-wl.ww/2, k=255/wl.ww;
+  picks.forEach((pos,i)=>{
+    if(S.rgb){ const src=S.slices[pos]; for(let q=0,j=0;q<NU*NV;q++,j+=4){ id.data[j]=src[q*3]; id.data[j+1]=src[q*3+1]; id.data[j+2]=src[q*3+2]; id.data[j+3]=255; } }
+    else { const src=computePlane(S,m,pos,0,'max'); for(let q=0;q<src.length;q++){ let g=(src[q]-lo)*k; g=g<0?0:g>255?255:g|0; if(S.invert) g=255-g; d32[q]=0xFF000000|g*0x10101; } }
+    tc.putImageData(id,0,0); const x=(i%cols)*tw, y=Math.floor(i/cols)*th; c.imageSmoothingQuality='high'; c.drawImage(tmp,cx,cy,nu,nv,x,y,tw,th);
+    const lab=String(m.fN?N-pos:pos+1); c.font='bold '+Math.max(12,tw/14|0)+'px sans-serif'; c.fillStyle='#000a'; c.fillRect(x+2,y+2,c.measureText(lab).width+10,Math.max(16,tw/11|0)); c.fillStyle='#ffd24a'; c.textBaseline='top'; c.fillText(lab,x+7,y+4);
+    c.strokeStyle='#222'; c.strokeRect(x+.5,y+.5,tw-1,th-1); });
+  Object.assign(MT,{S,picks,cols,tw,th,m,wl,a,b,cr});
+  const nm=wlKey&&wlKey!=='cur'&&wlKey!=='def'&&wlKey!=='auto'?(PRESETS.find(p=>p.k===wlKey)||{}).name:'';
+  $('#mInfo').textContent=`${n} irisan (${a}–${b} dari ${N}${n<span?', tiap ±'+((span-1)/(n-1||1)).toFixed(1):''})${cr.join()!=='0,0,1,1'?' · area diperbesar':''} · W${Math.round(wl.ww)}/L${Math.round(wl.wc)}${nm?' ('+nm+')':''} · ketuk irisan untuk membuka`;
+  return {n,N,dari:a,sampai:b,area:cr,picks:picks.map(p=>m.fN?N-p:p+1),window:{ww:Math.round(wl.ww),wc:Math.round(wl.wc)}};
+}
+function mtFill(sel){
+  const ss=$('#mSer'); ss.innerHTML=''; st.series.forEach((s,i)=>{ const o=document.createElement('option'); o.value=i; o.textContent=`${s.no} · ${s.desc} · ${s.dim[2]} img`; ss.appendChild(o); });
+  if(sel!=null) ss.value=sel;
+  const S=st.series[+ss.value], w=$('#mWin'); $('#mFrom').value=''; $('#mTo').value=''; $('#mCrop').value=''; MT_DRAW=null; w.innerHTML=''; const add=(v,t)=>{ const o=document.createElement('option'); o.value=v; o.textContent=t; w.appendChild(o); };
+  add('cur','Window saat ini'); add('def','Default DICOM'); add('auto','Auto'); if(!S||S.mod==='CT') for(const p of PRESETS) add(p.k,p.name);
+}
+let MT_DRAW=null;
+function mtRender(){ const S=st.series[+$('#mSer').value]; if(!S) return null; const cv=$('#mCrop').value; return mtBuild(S,+$('#mN').value,$('#mWin').value,{dari:+$('#mFrom').value||0,sampai:+$('#mTo').value||0,area:cv==='d'?MT_DRAW:cv}); }
+function openMont(sel,n,win,opt={}){
+  if(!st.series.length){ toast('Belum ada seri'); return null; }
+  const A=AV(); const idx=sel!=null?sel:Math.max(0,st.series.indexOf(A&&A.S));
+  mtFill(idx); if(n){ const o=$('#mN'); if(![...o.options].some(x=>x.value==String(n))){ const e=document.createElement('option'); e.textContent=n; o.appendChild(e); } o.value=String(n); } if(win) $('#mWin').value=String(win);
+  if(opt.dari) $('#mFrom').value=opt.dari; if(opt.sampai) $('#mTo').value=opt.sampai;
+  if(Array.isArray(opt.area)){ MT_DRAW=opt.area; $('#mCrop').value='d'; } else if(opt.area) $('#mCrop').value=opt.area;
+  $('#mont').classList.remove('hide'); return mtRender(); }
+function closeMont(){ $('#mont').classList.add('hide'); }
+function gotoSlice(S,pos){ const v=st.vps.find(x=>x.S===S&&x.m); const m=viewMap(S,nativeView(S)); S.cur[m.aN]=pos; if(v){ const i=st.vps.indexOf(v); if(st.active!==i) setActive(i); } redraw(); syncUI(); }
+$('#bMont').onclick=()=>openMont(); $('#mClose').onclick=closeMont;
+['#mSer','#mWin','#mN','#mFrom','#mTo','#mCrop'].forEach(q=>$(q).onchange=()=>{ if(q==='#mSer') mtFill(+$('#mSer').value); if(q==='#mCrop'&&$('#mCrop').value==='d'){ MT_DRAW=null; toast('Seret kotak di salah satu irisan untuk memilih area',3500); return; } mtRender(); });
+(()=>{ const cv=$('#mCv'); let d0=null;
+  const loc=e=>{ const r=cv.getBoundingClientRect(), sx=cv.width/r.width; return [(e.clientX-r.left)*sx,(e.clientY-r.top)*sx]; };
+  cv.addEventListener('pointerdown',e=>{ d0=loc(e); });
+  cv.addEventListener('pointerup',e=>{ if(!d0) return; const [x0,y0]=d0, [x1,y1]=loc(e); d0=null;
+    const col=Math.floor(x0/MT.tw), row=Math.floor(y0/MT.th), i=row*MT.cols+col; if(i<0||i>=MT.picks.length) return;
+    if($('#mCrop').value==='d' && Math.hypot(x1-x0,y1-y0)>12){ // area digambar, relatif ke area saat ini
+      const fx=x=>Math.max(0,Math.min(1,(x-col*MT.tw)/MT.tw)), fy=y=>Math.max(0,Math.min(1,(y-row*MT.th)/MT.th)), c=MT.cr;
+      const ax=[fx(Math.min(x0,x1)),fx(Math.max(x0,x1))], ay=[fy(Math.min(y0,y1)),fy(Math.max(y0,y1))];
+      MT_DRAW=[c[0]+ax[0]*(c[2]-c[0]), c[1]+ay[0]*(c[3]-c[1]), c[0]+ax[1]*(c[2]-c[0]), c[1]+ay[1]*(c[3]-c[1])]; mtRender(); return; }
+    gotoSlice(MT.S,MT.picks[i]); closeMont(); });
+})();
+$('#mMark').onclick=()=>{ const cv=$('#mCv'); if(AK.maxImg&&AK.imgs.length>=AK.maxImg){ toast(`Maksimal ${AK.maxImg} gambar per kiriman`); return; }
+  const sc=Math.min(1,1600/cv.width), o=document.createElement('canvas'); o.width=cv.width*sc; o.height=cv.height*sc; o.getContext('2d').drawImage(cv,0,0,o.width,o.height);
+  o.toBlob(blob=>{ const S=MT.S, N=S.dim[MT.m.aN]; AK.imgs.push({mk:'mont|'+(++MT.mark),blob,url:URL.createObjectURL(blob),short:'Montase',
+    desc:`Montase ${MT.picks.length} irisan merata (irisan ${MT.a}–${MT.b} dari ${N})${MT.cr.join()!=='0,0,1,1'?', area diperbesar':''}, seri "${S.desc}"${S.mod?' ('+S.mod+')':''}, window W${Math.round(MT.wl.ww)}/L${Math.round(MT.wl.wc)}; nomor kuning = nomor irisan`});
+    autoTpl(); renderThumbs(); toast('Montase ditandai ('+AK.imgs.length+')'); },'image/jpeg',.88); };
+addEventListener('keydown',e=>{ if(/SELECT|INPUT|TEXTAREA/.test(e.target.tagName)||e.metaKey||e.ctrlKey||e.altKey) return;
+  if(e.key==='Escape'&&!$('#mont').classList.contains('hide')){ closeMont(); e.preventDefault(); }
+  else if((e.key==='v'||e.key==='V')&&st.studies&&st.studies.length){ $('#mont').classList.contains('hide')?openMont():closeMont(); e.preventDefault(); } });
+/* API untuk otomasi (Claude di browser): panggil lewat javascript_tool */
+window.DV={
+  info(){ const A=AV(); return {pasien:st.studies.map((s,i)=>({i,nama:s.pat.name,seri:s.series.length})),aktif:st.si,seri:st.series.map((s,i)=>({i,no:s.no,desc:s.desc,mod:s.mod,irisan:s.dim[2]})),panelAktif:A&&A.S?{seri:st.series.indexOf(A.S),irisan:viewIndex(A)+1,dari:A.S.dim[A.m.aN],wl:A.S.wl}:null}; },
+  pasien(i){ openStudy(i); return this.info(); },
+  /* montase(seri, jumlah, window, {dari, sampai, area}) — area: 'l','r','t','b','c' atau [x0,y0,x1,y1] pecahan 0–1 */
+  montase(seri,n,win,opsi){ return openMont(seri,n,win,opsi||{}); },
+  tutup(){ closeMont(); },
+  irisan(n,seri){ const S=seri!=null?st.series[seri]:(AV()&&AV().S); if(!S) return null; const m=viewMap(S,nativeView(S)), N=S.dim[m.aN]; n=Math.max(1,Math.min(N,n)); gotoSlice(S,m.fN?N-n:n-1); return {irisan:n,dari:N}; },
+  window(k){ const v=AV(); if(!v||!v.S) return null; setWinS(v.S,k); syncUI(); redraw(); return v.S.wl; },
+  seri(i){ const e=$('#selSeries'); e.value=String(i); e.dispatchEvent(new Event('change')); return this.info(); },
+  panelAktif(i){ setActive(i); return this.info(); },
+  /* posisi gambar aktif di halaman (px CSS) untuk menerjemahkan koordinat screenshot */
+  panel(){ const v=AV(); if(!v||!v.S) return null; const r=v.cv.getBoundingClientRect(), g=geom(v); return {x:r.left+g.x0,y:r.top+g.y0,w:g.W*g.sc,h:g.H*g.sc,piksel:[g.nu,g.nv],mmPerPiksel:[g.su,g.sv]}; },
+  /* titik: [fx,fy] pecahan 0–1 dari gambar, atau [x,y] px halaman */
+  ukur(a,b){ const v=AV(); if(!v||!v.S) return null; const A=dvPt(v,a), B=dvPt(v,b), g=geom(v);
+    v.S.meas.push({t:'len',vk:v.k,pos:slicePos(v),a:A,b:B}); redraw();
+    return {cm:+(Math.hypot((B[0]-A[0])*g.su,(B[1]-A[1])*g.sv)/10).toFixed(2)}; },
+  hu(a,rmm=4){ const v=AV(); if(!v||!v.S) return null; const A=dvPt(v,a), g=geom(v);
+    v.S.meas.push({t:'roi',vk:v.k,pos:slicePos(v),a:A,b:[A[0]+rmm/g.su,A[1]]}); redraw();
+    const P=getPlane(v).data, r2u=(rmm/g.su)**2, r2v=(rmm/g.sv)**2; let n=0,sm=0,sq=0;
+    for(let y=Math.floor(A[1]-rmm/g.sv);y<=A[1]+rmm/g.sv;y++) for(let x=Math.floor(A[0]-rmm/g.su);x<=A[0]+rmm/g.su;x++){
+      if(x<0||y<0||x>=g.nu||y>=g.nv) continue; if((x+.5-A[0])**2/r2u+(y+.5-A[1])**2/r2v>1) continue; const q=P[y*g.nu+x]; n++; sm+=q; sq+=q*q; }
+    const mean=sm/n; return {rerata:+mean.toFixed(1),sd:+Math.sqrt(Math.max(0,sq/n-mean*mean)).toFixed(1),n,satuan:v.S.mod==='CT'?'HU':'SI'}; },
+  hapusUkur(){ const v=AV(); if(v&&v.S){ v.S.meas=[]; redraw(); } },
+  /* ukuran lesi otomatis dari satu titik di dalam lesi (region growing 3D) */
+  lesi(a,opsi={}){ const v=AV(); if(!v||!v.S||v.S.rgb) return null; return dvLesi(v,dvPt(v,a),opsi); }
+};
+function dvPt(v,p){ const g=geom(v); if(p[0]<=1&&p[1]<=1&&p[0]>=0&&p[1]>=0) return [p[0]*g.nu,p[1]*g.nv];
+  const r=v.cv.getBoundingClientRect(); return toPlane(g,p[0]-r.left,p[1]-r.top); }
+function dvLesi(v,pl,o){
+  const S=v.S, m=v.m, D=S.dim, sp=S.sp, sl=S.slices, cols=D[0];
+  const seed=planeToVol(v,pl[0],pl[1]);
+  const val=(i,j,k)=>sl[k][j*cols+i];
+  // nilai acuan: median 3x3 di bidang aktif
+  const nb=[]; for(let du=-1;du<=1;du++) for(let dv=-1;dv<=1;dv++){ const c=planeToVol(v,pl[0]+du,pl[1]+dv); nb.push(val(c[0],c[1],c[2])); } nb.sort((x,y)=>x-y);
+  const ref=nb[4], tol=o.tol!=null?o.tol:(S.mod==='CT'?40:Math.max(1,S.wl.ww*.12)), lo=o.min!=null?o.min:ref-tol, hi=o.max!=null?o.max:ref+tol;
+  const R=o.radius||100, lim=[0,1,2].map(a=>Math.ceil(R/sp[a]));
+  const b0=[0,1,2].map(a=>Math.max(0,seed[a]-lim[a])), b1=[0,1,2].map(a=>Math.min(D[a]-1,seed[a]+lim[a]));
+  if(o.mode==='2d'){ b0[m.aN]=b1[m.aN]=seed[m.aN]; }
+  const strict=o.ketat!==false, inR=(i,j,k)=>{ if(i<0||j<0||i>=D[0]||j>=D[1]) return false; const q=val(i,j,k); return q>=lo&&q<=hi; };
+  const bw=b1[0]-b0[0]+1, bh=b1[1]-b0[1]+1, bd=b1[2]-b0[2]+1, vis=new Uint8Array(bw*bh*bd);
+  const id=(i,j,k)=>((k-b0[2])*bh+(j-b0[1]))*bw+(i-b0[0]);
+  const qi=new Int32Array(Math.min(vis.length,6e6)*3); let qh=0,qt=0,n=0,sm=0,edge=false;
+  const mn=seed.slice(), mx=seed.slice();
+  const push=(i,j,k)=>{ if(i<b0[0]||j<b0[1]||k<b0[2]||i>b1[0]||j>b1[1]||k>b1[2]) { edge=true; return; } const x=id(i,j,k); if(vis[x]) return; vis[x]=1; const q=val(i,j,k); if(q<lo||q>hi) return; if(strict&&!(inR(i+1,j,k)&&inR(i-1,j,k)&&inR(i,j+1,k)&&inR(i,j-1,k))) { vis[x]=3; return; } if(qt>=qi.length) { edge=true; return; } vis[x]=2; qi[qt++]=i; qi[qt++]=j; qi[qt++]=k; };
+  if(val(...seed)<lo||val(...seed)>hi) return {gagal:'titik awal di luar rentang nilai',nilai:val(...seed),rentang:[lo,hi]};
+  push(...seed); if(!qt) return {gagal:'titik awal terlalu dekat tepi lesi; geser ke tengah lesi atau pakai ketat:false'};
+  while(qh<qt){ const i=qi[qh++], j=qi[qh++], k=qi[qh++]; n++; sm+=val(i,j,k);
+    if(i<mn[0])mn[0]=i; if(j<mn[1])mn[1]=j; if(k<mn[2])mn[2]=k; if(i>mx[0])mx[0]=i; if(j>mx[1])mx[1]=j; if(k>mx[2])mx[2]=k;
+    push(i+1,j,k); push(i-1,j,k); push(i,j+1,k); push(i,j-1,k); if(o.mode!=='2d'){ push(i,j,k+1); push(i,j,k-1); } }
+  if(strict){ const tq=qt; for(let h=0;h<tq;h+=3){ const i=qi[h], j=qi[h+1], k=qi[h+2];
+      for(const [di,dj] of [[1,0],[-1,0],[0,1],[0,-1]]){ const a=i+di, b=j+dj; if(a<b0[0]||b<b0[1]||a>b1[0]||b>b1[1]) continue; const x=id(a,b,k); if(vis[x]===2) continue; const q=val(a,b,k); if(q<lo||q>hi) continue;
+        vis[x]=2; n++; sm+=q; if(a<mn[0])mn[0]=a; if(b<mn[1])mn[1]=b; if(a>mx[0])mx[0]=a; if(b>mx[1])mx[1]=b; } } }
+  const ext=[0,1,2].map(a=>(mx[a]-mn[a]+1)*sp[a]/10);
+  const pa=a=>S.geom&&S.ax?S.ax[a][0]:a, byP={}; [0,1,2].forEach(a=>byP[pa(a)]=+ext[a].toFixed(1));
+  // diameter terpanjang & tegak lurus di bidang aktif
+  const nu=D[m.aU], nvv=D[m.aV], pts=[];
+  for(let y=0;y<nvv;y++) for(let x=0;x<nu;x++){ const c=planeToVol(v,x,y); if(c[0]<b0[0]||c[1]<b0[1]||c[2]<b0[2]||c[0]>b1[0]||c[1]>b1[1]||c[2]>b1[2]) continue;
+    if(vis[id(c[0],c[1],c[2])]!==2) continue; const isB=[[1,0],[-1,0],[0,1],[0,-1]].some(([dx,dy])=>{ const c2=planeToVol(v,x+dx,y+dy); if(x+dx<0||y+dy<0||x+dx>=nu||y+dy>=nvv) return true;
+      if(c2[0]<b0[0]||c2[1]<b0[1]||c2[2]<b0[2]||c2[0]>b1[0]||c2[1]>b1[1]||c2[2]>b1[2]) return true; return vis[id(c2[0],c2[1],c2[2])]!==2; }); if(isB) pts.push([x+.5,y+.5]); }
+  const su=sp[m.aU], sv=sp[m.aV]; let best=0,A=null,B=null; const st2=Math.max(1,Math.floor(pts.length/1500));
+  for(let i=0;i<pts.length;i+=st2) for(let j=i+st2;j<pts.length;j+=st2){ const d=Math.hypot((pts[i][0]-pts[j][0])*su,(pts[i][1]-pts[j][1])*sv); if(d>best){ best=d; A=pts[i]; B=pts[j]; } }
+  let perp=0;
+  if(A){ const ux=(B[0]-A[0])*su/best, uy=(B[1]-A[1])*sv/best; let pmin=1e9,pmax=-1e9; for(const p of pts){ const t=-(p[0]*su)*uy+(p[1]*sv)*ux; if(t<pmin)pmin=t; if(t>pmax)pmax=t; } perp=pmax-pmin;
+    S.meas.push({t:'len',vk:v.k,pos:slicePos(v),a:A,b:B}); redraw(); }
+  const vol=n*sp[0]*sp[1]*sp[2]/1000;
+  return { ukuran_cm:{AP:byP[1],ML:byP[0],CC:byP[2]}, teks:`${byP[1]} x ${byP[0]} x ${byP[2]} cm (AP x ML x CC)`,
+    diameter_bidang_aktif_cm:[+(best/10).toFixed(1),+(perp/10).toFixed(1)], volume_ml:+vol.toFixed(1), volume_elipsoid_ml:+(byP[0]*byP[1]*byP[2]*0.52).toFixed(1),
+    rerata:+(sm/n).toFixed(1), rentang:[+lo.toFixed(0),+hi.toFixed(0)], voxel:n,
+    peringatan: edge?'Area menyentuh batas pencarian, kemungkinan bocor ke jaringan sekitar: perkecil tol atau radius':(n<20?'Area sangat kecil, cek titik awal':null) };
+}
 </script>
 <script>if('serviceWorker' in navigator && location.protocol==='https:'){ addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{})); }</script>
 </body>
